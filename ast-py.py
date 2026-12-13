@@ -55,7 +55,20 @@ def parse_directory(path, include_venv):
     return trees
 
 
-def main(args):
+def parse_project(files):
+    trees, errors = {}, {}
+    for file in files:
+        try:
+            trees[file] = parse_file(file)
+        except SyntaxError as error:
+            location = f"{file}:{error.lineno}" if error.lineno else file
+            errors[file] = [f"{location}: {error.msg}"]
+        except (OSError, UnicodeError) as error:
+            errors[file] = [f"{file}: {error}"]
+    return {"trees": trees, "errors": errors}
+
+
+def parse_options(args):
     parser = argparse.ArgumentParser(prog="ast-py")
     parser.add_argument("--include-venv", action="store_true", help="include .venv directories")
     batch = parser.add_mutually_exclusive_group()
@@ -66,23 +79,21 @@ def main(args):
     if (options.files_from_stdin or options.project_files) == (options.path is not None):
         parser.error("expected FILE|DIR or --files-from-stdin")
 
+    return options
+
+
+def main(args):
+    options = parse_options(args)
     path = options.path
     try:
         if options.project_files:
-            trees, errors = {}, {}
-            for file in json.load(sys.stdin):
-                try:
-                    trees[file] = parse_file(file)
-                except SyntaxError as error:
-                    location = f"{file}:{error.lineno}" if error.lineno else file
-                    errors[file] = [f"{location}: {error.msg}"]
-                except (OSError, UnicodeError) as error:
-                    errors[file] = [f"{file}: {error}"]
-            tree = {"trees": trees, "errors": errors}
+            tree = parse_project(json.load(sys.stdin))
         elif options.files_from_stdin:
             tree = {file: parse_file(file) for file in json.load(sys.stdin)}
+        elif os.path.isdir(path):
+            tree = parse_directory(path, options.include_venv)
         else:
-            tree = parse_directory(path, options.include_venv) if os.path.isdir(path) else parse_file(path)
+            tree = parse_file(path)
         print(json.dumps(tree, allow_nan=False))
     except SyntaxError as error:
         print(f"{error.filename or path}: {error}", file=sys.stderr)
